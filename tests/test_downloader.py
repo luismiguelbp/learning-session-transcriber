@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -127,3 +128,18 @@ def test_download_videos_download_only_skips_audio_extraction(
     assert not expected_audio.exists()
 
 
+def test_extract_audio_failure_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partial MP3 must not remain, or the next run would treat it as complete."""
+
+    def fake_run(cmd: list[str], check: bool) -> SimpleNamespace:
+        Path(cmd[-1]).write_bytes(b"partial audio")
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(downloader.subprocess, "run", fake_run)
+
+    with pytest.raises(RuntimeError, match="ffmpeg failed"):
+        downloader._extract_audio(tmp_path / "video.mp4", tmp_path / "audio.mp3")
+
+    assert list(tmp_path.iterdir()) == []

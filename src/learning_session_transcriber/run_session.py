@@ -10,7 +10,7 @@ from typing import List
 from .config import Config
 from .downloader import download_videos
 from .extract_pdf import extract_pdf_text
-from .prompts import apply_prompts
+from .prompts import apply_prompts, load_session_prompts
 from .sessions import load_session_config
 from .synthesizer import build_main_document
 from .transcriber import transcribe_videos
@@ -20,18 +20,25 @@ logger = logging.getLogger(__name__)
 
 ALL_STEPS = ["download", "transcribe", "synthesize", "prompts"]
 
-
 def run_session(config_path: Path, steps: List[str] | None = None) -> None:
     """Run the requested pipeline steps for a session."""
 
     if steps is None or not steps:
         steps = list(ALL_STEPS)
 
-    # Validate config early.
-    session = load_session_config(config_path)
-    logger.info("Running session %s", session.content_name)
-
     norm_steps = [step.strip().lower() for step in steps]
+    valid_steps = [*ALL_STEPS, "pdf"]  # pdf only runs when requested
+    unknown_steps = [step for step in norm_steps if step not in valid_steps]
+    if unknown_steps:
+        raise ValueError(
+            f"Unknown steps: {', '.join(unknown_steps)}. Available: {', '.join(valid_steps)}."
+        )
+
+    # Validate config early, before any download or paid API call.
+    session = load_session_config(config_path)
+    if "prompts" in norm_steps:
+        load_session_prompts(session)
+    logger.info("Running session %s", session.content_name)
 
     if "download" in norm_steps:
         download_videos(config_path)
@@ -96,7 +103,7 @@ def main(args: List[str] | None = None) -> None:  # pragma: no cover - thin wrap
         default="download,transcribe,synthesize,prompts",
         help=(
             "Comma‑separated list of steps to run. "
-            "Available: download,transcribe,synthesize,prompts. "
+            "Available: download,transcribe,pdf,synthesize,prompts. "
             "Default: download,transcribe,synthesize,prompts."
         ),
     )

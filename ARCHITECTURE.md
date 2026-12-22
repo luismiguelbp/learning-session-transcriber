@@ -84,7 +84,7 @@ It defines:
 - `videos[]`: ordered source videos
 - `main_postprocess_prompts`: prompt names for the combined document
 - `prompts_file`: optional alternative prompts file
-- `include_resources`: optional extra files attached to prompt requests
+- `include_resources`: optional extra files attached to prompt requests. Each key is one path or a list of paths.
 - `pdf`: optional PDF config for text extraction
 
 Each video can provide either:
@@ -256,7 +256,7 @@ Typical data tracked in the manifest:
 - `main_doc_path`
 - `pdf_path`
 
-In practice, this makes the pipeline resumable and idempotent-friendly because most steps skip work when target files already exist.
+In practice, this makes the pipeline resumable and idempotent-friendly because most steps skip work when target files already exist. The main document is the exception: it is rebuilt on every synthesis run so it always matches the transcripts.
 
 ## External Dependencies
 

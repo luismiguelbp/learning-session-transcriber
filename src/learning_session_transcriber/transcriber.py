@@ -191,3 +191,5 @@ def main(args: List[str] | None = None) -> None:  # pragma: no cover - thin wrap
     transcribe_videos(Path(parsed.config))
 
 
+if __name__ == "__main__":
+    main()

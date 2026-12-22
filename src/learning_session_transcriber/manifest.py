@@ -71,6 +71,30 @@ def _normalize_str_list(value: Any) -> List[str]:
     return [str(item).strip() for item in value if str(item).strip()]
 
 
+def _normalize_include_resource_paths(value: Any) -> List[str]:
+    """Accept a legacy single path or a list of paths."""
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if value is None:
+        return []
+    text = str(value).strip()
+    return [text] if text else []
+
+
+def _normalize_include_resources(raw: Any) -> Dict[str, List[str]]:
+    if not isinstance(raw, dict):
+        return {}
+    normalized: Dict[str, List[str]] = {}
+    for key, value in raw.items():
+        paths = _normalize_include_resource_paths(value)
+        if paths:
+            normalized[str(key)] = paths
+    return normalized
+
+
 def _normalize_path(file_path: Path) -> str:
     if file_path.is_absolute():
         try:
@@ -154,15 +178,7 @@ def _normalize_session_section(raw: Any) -> Dict[str, Any]:
         if normalized is not None:
             prompt_outputs.append(normalized)
 
-    include_resources = data.get("include_resources")
-    if isinstance(include_resources, dict):
-        include_resources = {
-            str(key): str(value).strip()
-            for key, value in include_resources.items()
-            if str(value).strip()
-        }
-    else:
-        include_resources = {}
+    include_resources = _normalize_include_resources(data.get("include_resources"))
 
     return {
         "content_name": str(data.get("content_name") or ""),

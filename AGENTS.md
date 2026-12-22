@@ -38,8 +38,6 @@ If docs and code disagree, follow code and update docs in the same change.
 - Run unit tests: `pytest`
 - Run integration tests only when explicitly needed: `pytest -m integration`
 
-Do not assume `python -m learning_session_transcriber` works unless `__main__.py` is aligned with `run_session.main`.
-
 ## Architecture Constraints
 
 - `manifest.json` is the contract between pipeline steps.

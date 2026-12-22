@@ -75,12 +75,7 @@ def build_main_document(config_path: Path) -> Path:
     main_path = session.main_markdown_path
     main_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Check if main document already exists - skip if it does
-    if main_path.is_file():
-        logger.info("Skipping synthesis: main document already exists at %s", main_path)
-        add_manifest_file(manifest_path, "main_doc", main_path)
-        return main_path
-
+    # Always rebuild: it is cheap and keeps the document in sync with the transcripts.
     logger.info("Building main document at %s", main_path)
 
     lines: list[str] = []
@@ -126,3 +121,5 @@ def main(args: List[str] | None = None) -> None:  # pragma: no cover - thin wrap
     build_main_document(Path(parsed.config))
 
 
+if __name__ == "__main__":
+    main()

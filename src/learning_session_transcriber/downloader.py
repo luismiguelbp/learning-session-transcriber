@@ -22,6 +22,7 @@ import subprocess
 from pathlib import Path
 from typing import List
 
+from .files import atomic_output
 from .manifest import sync_manifest_with_session, update_manifest_entry
 from .sessions import SessionConfig, VideoConfig, load_session_config
 
@@ -64,29 +65,31 @@ def _copy_local_video(src: Path, target_path: Path) -> None:
     if not src.is_file():
         raise FileNotFoundError(f"Local video not found: {src}")
     logger.info("Copying local video %s -> %s", src, target_path)
-    shutil.copy2(src, target_path)
+    with atomic_output(target_path) as partial_path:
+        shutil.copy2(src, partial_path)
 
 
 def _extract_audio(video_path: Path, audio_path: Path) -> None:
     """Extract an MP3 audio track from a video using ffmpeg."""
 
     logger.info("Extracting audio %s -> %s", video_path, audio_path)
-    cmd = [
-        "ffmpeg",
-        "-y",  # overwrite if exists
-        "-i",
-        str(video_path),
-        "-vn",  # no video
-        "-acodec",
-        "libmp3lame",
-        str(audio_path),
-    ]
-    result = subprocess.run(cmd, check=False)
-    if result.returncode != 0 or not audio_path.is_file():
-        raise RuntimeError(
-            f"ffmpeg failed to extract audio from {video_path} to {audio_path} "
-            f"(exit code {result.returncode})"
-        )
+    with atomic_output(audio_path) as partial_path:
+        cmd = [
+            "ffmpeg",
+            "-y",  # overwrite if exists
+            "-i",
+            str(video_path),
+            "-vn",  # no video
+            "-acodec",
+            "libmp3lame",
+            str(partial_path),
+        ]
+        result = subprocess.run(cmd, check=False)
+        if result.returncode != 0 or not partial_path.is_file():
+            raise RuntimeError(
+                f"ffmpeg failed to extract audio from {video_path} to {audio_path} "
+                f"(exit code {result.returncode})"
+            )
 
 
 def download_videos(config_path: Path) -> Path:
@@ -204,3 +207,5 @@ def main(args: List[str] | None = None) -> None:  # pragma: no cover - thin wrap
     download_videos(Path(parsed.config))
 
 
+if __name__ == "__main__":
+    main()
