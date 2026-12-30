@@ -53,10 +53,10 @@ def run_session(config_path: Path, steps: List[str] | None = None) -> None:
             logger.warning("Skipping PDF extraction: %s", e)
 
     if "synthesize" in norm_steps:
-        try:
+        if all(video.download_only for video in session.videos):
+            logger.info("Skipping synthesis: all videos are download-only.")
+        else:
             build_main_document(config_path)
-        except (FileNotFoundError, ValueError) as e:
-            logger.warning("Skipping synthesis: %s", e)
 
     if "prompts" in norm_steps:
         apply_prompts(config_path)

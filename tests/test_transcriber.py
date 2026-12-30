@@ -189,3 +189,31 @@ def test_find_cut_points_uses_last_pause_or_limit(monkeypatch: pytest.MonkeyPatc
 
     assert transcriber._find_cut_points(Path("audio.mp3"), 1000) == [990.0, 1990.0]
     assert transcriber._find_cut_points(Path("audio.mp3"), 2500) == []
+
+
+def test_transcribe_videos_does_not_save_empty_transcription(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config_path = tmp_path / "session.yaml"
+    _write_session_yaml(config_path, "run")
+    outputs = tmp_path / "outputs" / "run"
+    outputs.mkdir(parents=True)
+    audio_path = outputs / "audio.mp3"
+    audio_path.write_bytes(b"audio")
+    manifest = {"schema_version": 1, "videos": [{"index": 1, "audio_path": str(audio_path)}]}
+    (outputs / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    def fake_split(_audio_path: Path) -> list[Path]:
+        chunk = tmp_path / "chunks" / "chunk_000.mp3"
+        chunk.parent.mkdir()
+        chunk.write_bytes(b"audio")
+        return [chunk]
+
+    monkeypatch.setattr(transcriber, "_split_audio_into_chunks", fake_split)
+    client, _ = _fake_client(SimpleNamespace(text=" "))
+
+    with pytest.raises(RuntimeError, match="empty transcription for video 1"):
+        transcribe_videos(config_path, client)
+
+    assert list(outputs.glob("*_transcript.md")) == []

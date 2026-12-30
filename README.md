@@ -30,7 +30,7 @@ Everything is file-based and explicit: you describe a session in a `session.yaml
   - `openai_audio_transcription_demo.py` – manual script to test audio transcription.
   - `openai_list_models.py` – manual script to list available OpenAI models.
 - `pyproject.toml` – project metadata and tool config.
-- `requirements.txt` – pinned dependencies (mirrors `pyproject.toml`).
+- `requirements.txt` – minimum runtime dependency versions (same as `pyproject.toml`).
 - `env.example` – example env vars (copy to `.env`).
 
 ---
@@ -182,15 +182,11 @@ Run the prompt application step:
 python -m learning_session_transcriber.prompts --config sessions/YYYYMMDD_HHmmss_session-topic/session.yaml
 ```
 
-For each video where `postprocess_prompts` contains one or more prompt names, this will:
+For each prompt name in a video's `postprocess_prompts`, this writes `<content_name>_index_<n>_<prompt_name>.md` in `outputs/<content_name>/`.
 
-- For each prompt name, append a `## Postprocess: <prompt_name>` section to `<content_name>_index_<n>_transcript.md`.
-- Write sibling files `<content_name>_index_<n>_<prompt_name>.md` in `outputs/<content_name>/`.
+For each prompt name in `main_postprocess_prompts`, it writes `<content_name>_main_<prompt_name>.md` in the same folder. The main document must already exist.
 
-If `main_postprocess_prompts` is set and the main document already exists, it will:
-
-- For each prompt name, append a `## Postprocess: <prompt_name>` section to `<content_name>_main.md`.
-- Write sibling files `<content_name>_main_<prompt_name>.md` in `outputs/<content_name>/`.
+Transcripts and the main document are not modified.
 
 ---
 
@@ -212,11 +208,12 @@ This will, in order:
 
 - Download or copy videos according to your `session.yaml`.
 - Transcribe audio into per-video transcripts (skipping download-only videos).
-- Optionally extract PDFs if configured.
 - Synthesize a main document from transcribed videos.
 - Apply any configured per-video and main-document prompts (download-only videos are ignored for per-video prompts).
 
-Unknown step names, unknown prompt names, and a missing `prompts_file` stop the run before anything is downloaded or sent to OpenAI. If a prompt answer is empty or cut off (for example by `max_tokens`), the run fails without saving it, so the next run retries that prompt.
+Unknown step names, unknown prompt names, and a missing `prompts_file` stop the run before anything is downloaded or sent to OpenAI. If a prompt answer is empty or cut off (for example by `max_tokens`), the run fails without saving it, so the next run retries that prompt. An empty transcription, or a main document that cannot be built, also stops the run.
+
+PDF text extraction is not part of the default run; request it with `--steps pdf`.
 
 Steps can be selectively enabled/disabled via command-line arguments; see the module docstring in `run_session.py` for details.
 

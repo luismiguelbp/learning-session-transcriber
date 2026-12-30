@@ -197,8 +197,14 @@ def transcribe_videos(config_path: Path, client: Optional[OpenAI] = None) -> Non
             for idx, chunk in enumerate(chunks, start=1):
                 logger.info("Transcribing chunk %s (%d/%d)", chunk, idx, len(chunks))
                 chunk_text = _transcribe_file(client, model, chunk, session.language)
+                if not chunk_text.strip():
+                    logger.warning("No text returned for chunk %d/%d of video %d", idx, len(chunks), index)
                 parts.append(chunk_text)
             text = "\n\n".join(parts)
+            if not text.strip():
+                raise RuntimeError(
+                    f"{model} returned an empty transcription for video {index}. Nothing was saved."
+                )
         finally:
             # Clean up temporary chunk files and directories.
             for chunk in chunks:

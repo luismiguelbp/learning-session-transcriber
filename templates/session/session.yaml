@@ -1,7 +1,7 @@
 content_name: "<content_name>"
 topic: ""
 language: "es"
-llm_model: "gpt-5.4"
+llm_model: "gpt-6-luna"
 
 prompts_file: "prompts.yaml"
 
