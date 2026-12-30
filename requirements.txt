@@ -1,5 +1,5 @@
-python-dotenv>=1.2.4,<3.0.0
-PyYAML>=6.0.3
-openai>=3.37.0
-pypdf>=6.21.2
-yt-dlp>=2026.10.21
+python-dotenv>=1.2.5,<3.0.0
+PyYAML>=6.0.5
+openai>=3.76.1
+pypdf>=7.4.2
+yt-dlp>=2026.12.12
