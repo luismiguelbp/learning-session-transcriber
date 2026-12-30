@@ -12,6 +12,7 @@ import yaml
 
 from types import SimpleNamespace
 
+from learning_session_transcriber import transcriber
 from learning_session_transcriber.transcriber import _transcribe_file, transcribe_videos
 
 
@@ -175,3 +176,16 @@ def test_transcribe_file_requests_plain_text_for_whisper(tmp_path: Path) -> None
     assert captured["response_format"] == "text"
 
 
+def test_find_cut_points_uses_last_pause_or_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cut at the last pause before the limit; without one, cut at the limit."""
+    pauses = "".join(
+        f"silence_end: {middle + 0.5} | silence_duration: 1.0\n" for middle in (500, 990, 2100)
+    )
+    monkeypatch.setattr(
+        transcriber.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(stdout="2500.0\n", stderr=pauses),
+    )
+
+    assert transcriber._find_cut_points(Path("audio.mp3"), 1000) == [990.0, 1990.0]
+    assert transcriber._find_cut_points(Path("audio.mp3"), 2500) == []
