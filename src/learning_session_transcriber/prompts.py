@@ -28,9 +28,36 @@ def _get_client() -> OpenAI:
     return OpenAI()
 
 
-def _load_prompts_config(path: Path) -> Dict[str, Any]:
+def load_session_prompts(
+    session: SessionConfig, default_path: Path | None = None
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Load the session's prompts file and check that every requested prompt exists.
+
+    The session's ``prompts_file`` wins over ``default_path``.
+    """
+    path = session.prompts_path or default_path or Path("prompts.yaml")
     with path.open("r", encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+        raw = yaml.safe_load(f) or {}
+    prompts = {
+        "per_video": raw.get("per_video") or [],
+        "main_document": raw.get("main_document") or [],
+    }
+
+    requested = {
+        "per_video": [
+            name for video in session.videos for name in video.postprocess_prompts or []
+        ],
+        "main_document": session.get_main_postprocess_prompts(),
+    }
+    for group, names in requested.items():
+        available = {prompt["name"] for prompt in prompts[group]}
+        unknown = sorted(set(names) - available)
+        if unknown:
+            raise ValueError(
+                f"Unknown {group} prompts: {', '.join(unknown)}. "
+                f"Available in {path}: {', '.join(sorted(available)) or 'none'}."
+            )
+    return prompts
 
 
 def _read_text(path: Path) -> str:
@@ -103,6 +130,21 @@ def _responses_user_content(
     return converted
 
 
+def _require_complete_answer(
+    text: str | None, *, stop_reason: str | None, model: str, max_tokens: int
+) -> str:
+    """Return the answer, or raise so partial output is never saved as finished."""
+    if stop_reason:
+        raise RuntimeError(
+            f"{model} returned an incomplete answer (reason: {stop_reason}, "
+            f"max_tokens: {max_tokens}). Nothing was saved. If the token limit was "
+            "reached, raise max_tokens for this prompt."
+        )
+    if not text or not text.strip():
+        raise RuntimeError(f"{model} returned an empty answer. Nothing was saved.")
+    return text
+
+
 def _chat(
     client: OpenAI,
     model: str,
@@ -135,14 +177,6 @@ def _chat(
             create_kwargs["temperature"] = temperature
 
         response = client.responses.create(**create_kwargs)
-        if getattr(response, "status", "completed") != "completed":
-            details = getattr(response, "incomplete_details", None)
-            logger.warning(
-                "Responses API returned status=%s (reason=%s, model=%s)",
-                response.status,
-                getattr(details, "reason", None),
-                model,
-            )
         usage = getattr(response, "usage", None)
         if usage is not None:
             output_details = getattr(usage, "output_tokens_details", None)
@@ -153,7 +187,16 @@ def _chat(
                 getattr(usage, "output_tokens", None),
                 getattr(output_details, "reasoning_tokens", None),
             )
-        return response.output_text or ""
+        stop_reason = None
+        if response.status != "completed":
+            details = getattr(response, "incomplete_details", None)
+            stop_reason = getattr(details, "reason", None) or response.status
+        return _require_complete_answer(
+            response.output_text,
+            stop_reason=stop_reason,
+            model=model,
+            max_tokens=max_tokens,
+        )
 
     # Keep existing model overrides working through Chat Completions.
     create_kwargs = {
@@ -171,7 +214,13 @@ def _chat(
         create_kwargs["max_tokens"] = max_tokens
     
     response = client.chat.completions.create(**create_kwargs)
-    content = response.choices[0].message.content or ""
+    choice = response.choices[0]
+    content = _require_complete_answer(
+        choice.message.content,
+        stop_reason=None if choice.finish_reason == "stop" else choice.finish_reason,
+        model=model,
+        max_tokens=max_tokens,
+    )
     logger.debug(
         "Received chat completion (model=%s, max_tokens=%s, length=%d)",
         model,
@@ -189,7 +238,8 @@ def _resolve_include_resources(
     """Build extra user content from session include_resources for requested keys.
 
     Paths in session.include_resources are relative to the session directory
-    (config_path.parent). Missing or unreadable configured resources raise
+    (config_path.parent). Each key may list several files; they are attached
+    in list order. Missing or unreadable configured resources raise
     an exception to stop execution.
     Returns (text_extra, file_parts). When file_parts is non-empty, a
     vision-capable model (e.g. gpt-4o or GPT-6) is required for the request.
@@ -208,33 +258,34 @@ def _resolve_include_resources(
                 key,
             )
             continue
-        path = (session_dir / session.include_resources[key]).resolve()
-        if not path.is_file():
-            raise ValueError(
-                "include_resources key "
-                f"{key!r} points to a missing or non-file path: {session.include_resources[key]!r} "
-                f"(resolved to {path})"
-            )
-        try:
-            if path.suffix.lower() == ".pdf":
-                data = path.read_bytes()
-                b64_str = base64.b64encode(data).decode("utf-8")
-                file_parts.append({
-                    "type": "file",
-                    "file": {
-                        "filename": path.name,
-                        "file_data": f"data:application/pdf;base64,{b64_str}",
-                    },
-                })
-            else:
-                text = _read_text(path)
-                text_parts.append(f"\n\n## Resource: {key}\n\n{text}")
-        except OSError as e:
-            raise ValueError(
-                "include_resources key "
-                f"{key!r} points to an unreadable file: {session.include_resources[key]!r} "
-                f"(resolved to {path})"
-            ) from e
+        for path_str in session.include_resources[key]:
+            path = (session_dir / path_str).resolve()
+            if not path.is_file():
+                raise ValueError(
+                    "include_resources key "
+                    f"{key!r} points to a missing or non-file path: {path_str!r} "
+                    f"(resolved to {path})"
+                )
+            try:
+                if path.suffix.lower() == ".pdf":
+                    data = path.read_bytes()
+                    b64_str = base64.b64encode(data).decode("utf-8")
+                    file_parts.append({
+                        "type": "file",
+                        "file": {
+                            "filename": path.name,
+                            "file_data": f"data:application/pdf;base64,{b64_str}",
+                        },
+                    })
+                else:
+                    text = _read_text(path)
+                    text_parts.append(f"\n\n## Resource: {key}\n\n{text}")
+            except OSError as e:
+                raise ValueError(
+                    "include_resources key "
+                    f"{key!r} points to an unreadable file: {path_str!r} "
+                    f"(resolved to {path})"
+                ) from e
     return "".join(text_parts), file_parts
 
 
@@ -254,15 +305,9 @@ def apply_prompts(config_path: Path, prompts_path: Path | None = None) -> None:
     client: OpenAI | None = None
     manifest_path = session.outputs_root / "manifest.json"
 
-    # Use session.prompts_path if set, otherwise use passed prompts_path or default
-    if session.prompts_path is not None and session.prompts_path.is_file():
-        prompts_path = session.prompts_path
-    elif prompts_path is None:
-        prompts_path = Path("prompts.yaml")
-    prompts_cfg = _load_prompts_config(prompts_path)
-
-    per_video_cfg = prompts_cfg.get("per_video", [])
-    main_cfg = prompts_cfg.get("main_document", [])
+    prompts_cfg = load_session_prompts(session, prompts_path)
+    per_video_cfg = prompts_cfg["per_video"]
+    main_cfg = prompts_cfg["main_document"]
 
     prompts_dir = session.prompts_output_dir
     prompts_dir.mkdir(parents=True, exist_ok=True)
@@ -344,17 +389,6 @@ def apply_prompts(config_path: Path, prompts_path: Path | None = None) -> None:
                 max_tokens=max_tokens,
                 reasoning_effort=cfg.openai_reasoning_effort,
             )
-            if not answer.strip():
-                logger.warning(
-                    "Per‑video prompt %s for video %d returned empty content; "
-                    "writing diagnostic message instead of blank file.",
-                    prompt_name,
-                    index,
-                )
-                answer = (
-                    f"[No content returned by model for per‑video prompt "
-                    f"'{prompt_name}' on video index {index}. Check logs.]"
-                )
             with out_path.open("w", encoding="utf-8") as f:
                 f.write(answer)
             
@@ -432,17 +466,6 @@ def apply_prompts(config_path: Path, prompts_path: Path | None = None) -> None:
             max_tokens=max_tokens,
             reasoning_effort=cfg.openai_reasoning_effort,
         )
-        if not answer.strip():
-            logger.warning(
-                "Main‑document prompt %s returned empty content; "
-                "writing diagnostic message instead of blank file.",
-                prompt_name,
-            )
-            answer = (
-                f"[No content returned by model for main‑document prompt "
-                f"'{prompt_name}'. Check logs.]"
-            )
-
         with out_path.open("w", encoding="utf-8") as f:
             f.write(answer)
         
@@ -472,3 +495,7 @@ def main(args: List[str] | None = None) -> None:  # pragma: no cover - thin wrap
     )
     parsed = parser.parse_args(args=args)
     apply_prompts(Path(parsed.config), Path(parsed.prompts))
+
+
+if __name__ == "__main__":
+    main()

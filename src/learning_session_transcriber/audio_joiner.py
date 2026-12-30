@@ -19,6 +19,8 @@ from typing import Any
 
 import yaml
 
+from .files import atomic_output
+
 logger = logging.getLogger(__name__)
 
 AUDIO_METADATA_FILENAME = "audio_metadata.yaml"
@@ -138,12 +140,12 @@ def convert_to_mp3(
     ]
     if metadata:
         cmd.extend(_build_ffmpeg_metadata_args(metadata))
-    cmd.append(str(output_path))
-    result = subprocess.run(cmd, check=False)
-    if result.returncode != 0 or not output_path.is_file():
-        raise RuntimeError(
-            f"ffmpeg failed to convert {source_path} to {output_path} (exit code {result.returncode})"
-        )
+    with atomic_output(output_path) as partial_path:
+        result = subprocess.run([*cmd, str(partial_path)], check=False)
+        if result.returncode != 0 or not partial_path.is_file():
+            raise RuntimeError(
+                f"ffmpeg failed to convert {source_path} to {output_path} (exit code {result.returncode})"
+            )
 
 
 def prepare_audio_files(
@@ -175,7 +177,8 @@ def prepare_audio_files(
         else:
             if not dest.is_file() or dest.stat().st_mtime < src.stat().st_mtime:
                 logger.info("Copying %s -> %s", src, dest)
-                shutil.copy2(src, dest)
+                with atomic_output(dest) as partial_path:
+                    shutil.copy2(src, partial_path)
             else:
                 logger.info("Skipping copy, output up to date: %s", dest)
         mp3_paths.append(dest)

@@ -57,7 +57,7 @@ python -m learning_session_transcriber.run_session --config "sessions/<content_n
 
 Default steps are `download,transcribe,synthesize,prompts`. Pass `--steps` only when the user asks for a subset. Valid names: `download`, `transcribe`, `pdf`, `synthesize`, `prompts`.
 
-The pipeline is long and resumable. Existing videos, audio, transcripts, the main document, and prompt outputs are skipped. Do not delete `outputs/<content_name>/` unless the user explicitly asks to redo a step.
+The pipeline is long and resumable. Existing videos, audio, transcripts, and prompt outputs are skipped; the main document is always rebuilt. Do not delete `outputs/<content_name>/` unless the user explicitly asks to redo a step.
 
 An online `url` is passed through to `yt-dlp`. If a download fails, stop and report that video. Do not rewrite the URL.
 

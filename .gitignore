@@ -212,3 +212,6 @@ sessions/
 
 # macOS
 .DS_Store
+
+# Local OpenCode project references
+opencode.json

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yaml
 
+from learning_session_transcriber.manifest import load_manifest
 from learning_session_transcriber.prompts import apply_prompts
 from learning_session_transcriber.synthesizer import build_main_document
 
@@ -121,6 +122,11 @@ def test_build_main_document_uses_manifest_transcript_paths(tmp_path: Path, monk
     assert "Contenido A" in content
     assert "## Segunda parte" in content
     assert "Contenido B" in content
+
+    # A redone transcript must reach the main document on the next run.
+    second_part.write_text("Contenido B corregido", encoding="utf-8")
+    build_main_document(config_path)
+    assert "Contenido B corregido" in main_path.read_text(encoding="utf-8")
 
 
 def test_build_main_document_ignores_download_only_entries(tmp_path: Path, monkeypatch) -> None:
@@ -369,3 +375,30 @@ def test_apply_prompts_no_work_does_not_create_client(tmp_path: Path, monkeypatc
     )
 
     apply_prompts(config_path)
+
+
+def test_load_manifest_normalizes_include_resource_paths(tmp_path: Path) -> None:
+    """A stored string path and a list of paths both load as lists."""
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "session": {
+                    "include_resources": {
+                        "pdf": "slides.pdf",
+                        "notes": ["a.txt", "b.txt"],
+                    }
+                },
+                "videos": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifest = load_manifest(manifest_path)
+
+    assert manifest["session"]["include_resources"] == {
+        "pdf": ["slides.pdf"],
+        "notes": ["a.txt", "b.txt"],
+    }

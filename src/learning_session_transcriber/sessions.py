@@ -74,9 +74,10 @@ class SessionConfig:
     # Optional path to prompts.yaml file (resolved relative to session directory).
     # If None, the default prompts.yaml will be used.
     prompts_path: Optional[Path] = None
-    # Optional mapping of resource key to path (relative to session directory).
-    # Used by prompts that declare include_resources in prompts.yaml.
-    include_resources: Optional[Dict[str, str]] = None
+    # Optional mapping of resource key to one or more paths (relative to the
+    # session directory). Used by prompts that declare include_resources in
+    # prompts.yaml. A YAML string is stored as a one-item list.
+    include_resources: Optional[Dict[str, List[str]]] = None
 
     @property
     def outputs_root(self) -> Path:
@@ -146,6 +147,28 @@ def _resolve_within_session(session_dir: Path, relative: str, label: str) -> Pat
     if not resolved.is_relative_to(root):
         raise ValueError(f"{label} must stay inside the session directory")
     return resolved
+
+
+def _include_resource_paths(key: str, value: object) -> List[str]:
+    """Normalize one include_resources value to a list of paths."""
+    if isinstance(value, str):
+        path = value.strip()
+        return [path] if path else []
+    if isinstance(value, list):
+        paths: List[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError(
+                    f"include_resources key {key!r} must be a path or a list of paths; "
+                    f"got item {item!r}"
+                )
+            path = item.strip()
+            if path:
+                paths.append(path)
+        return paths
+    raise ValueError(
+        f"include_resources key {key!r} must be a path or a list of paths; got {value!r}"
+    )
 
 
 def _validate_include_resource_file(key: str, path_str: str, session_dir: Path) -> None:
@@ -295,30 +318,30 @@ def _validate_and_build(raw: dict, config_path: Path) -> SessionConfig:
                 config_path.parent, prompts_file_str, "prompts_file"
             )
 
-    # Optional include_resources: key -> path (relative to session directory).
-    include_resources: Optional[Dict[str, str]] = None
+    # Optional include_resources: key -> path or list of paths (session-relative).
+    include_resources: Optional[Dict[str, List[str]]] = None
     ir_raw = raw.get("include_resources")
     if isinstance(ir_raw, dict) and ir_raw:
-        include_resources = {
-            str(k): str(v).strip()
-            for k, v in ir_raw.items()
-            if str(v).strip()
-        }
-        if not include_resources:
-            include_resources = None
-        else:
-            # Key-specific extension validation.
-            for key, path_str in include_resources.items():
+        include_resources = {}
+        for key, value in ir_raw.items():
+            key_str = str(key)
+            paths = _include_resource_paths(key_str, value)
+            if not paths:
+                continue
+            for path_str in paths:
                 suffix = Path(path_str).suffix.lower()
-                if key == "pdf" and suffix != ".pdf":
+                if key_str == "pdf" and suffix != ".pdf":
                     raise ValueError(
                         f"include_resources key 'pdf' must point to a .pdf file; got: {path_str!r}"
                     )
-                if key == "notes" and suffix != ".txt":
+                if key_str == "notes" and suffix != ".txt":
                     raise ValueError(
                         f"include_resources key 'notes' must point to a .txt file; got: {path_str!r}"
                     )
-                _validate_include_resource_file(key, path_str, config_path.parent)
+                _validate_include_resource_file(key_str, path_str, config_path.parent)
+            include_resources[key_str] = paths
+        if not include_resources:
+            include_resources = None
 
     return SessionConfig(
         content_name=_require_output_name(str(raw["content_name"])),

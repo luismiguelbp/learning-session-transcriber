@@ -78,3 +78,5 @@ def main(args: List[str] | None = None) -> None:  # pragma: no cover - thin wrap
     extract_pdf_text(Path(parsed.config))
 
 
+if __name__ == "__main__":
+    main()

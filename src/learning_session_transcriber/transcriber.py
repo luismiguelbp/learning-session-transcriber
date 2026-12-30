@@ -14,6 +14,7 @@ video index, e.g.::
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -39,11 +40,55 @@ def _get_transcription_model() -> str:
     return cfg.openai_transcription_model
 
 
+def _find_cut_points(audio_path: Path, max_chunk_seconds: int) -> list[float]:
+    """Return the split times, each at the last pause within the chunk limit.
+
+    Cutting at a pause avoids losing words mid-sentence. Without any pause, the
+    cut falls exactly on the limit.
+    """
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(audio_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    duration = float(probe.stdout)
+    if duration <= max_chunk_seconds:
+        return []
+
+    detection = subprocess.run(
+        ["ffmpeg", "-i", str(audio_path), "-af", "silencedetect=noise=-35dB:d=0.5", "-f", "null", "-"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    pauses = [
+        float(end) - float(length) / 2
+        for end, length in re.findall(
+            r"silence_end: ([\d.]+) \| silence_duration: ([\d.]+)", detection.stderr
+        )
+    ]
+
+    cuts: list[float] = []
+    start = 0.0
+    while duration - start > max_chunk_seconds:
+        limit = start + max_chunk_seconds
+        start = max((pause for pause in pauses if start < pause <= limit), default=limit)
+        cuts.append(start)
+    return cuts
+
+
 def _split_audio_into_chunks(audio_path: Path, max_chunk_seconds: int = 1300) -> list[Path]:
     """Split an audio file into sequential chunks using ffmpeg.
 
     Returns a list of created chunk paths, in order.
     """
+
+    cuts = _find_cut_points(audio_path, max_chunk_seconds)
+    if cuts:
+        segment_args = ["-segment_times", ",".join(f"{cut:.3f}" for cut in cuts)]
+    else:
+        segment_args = ["-segment_time", str(max_chunk_seconds)]
 
     # Chunks will live in a temporary directory next to the source file.
     tmp_dir = Path(
@@ -60,8 +105,7 @@ def _split_audio_into_chunks(audio_path: Path, max_chunk_seconds: int = 1300) ->
         "copy",
         "-f",
         "segment",
-        "-segment_time",
-        str(max_chunk_seconds),
+        *segment_args,
         "-reset_timestamps",
         "1",
         str(pattern),
@@ -153,8 +197,14 @@ def transcribe_videos(config_path: Path, client: Optional[OpenAI] = None) -> Non
             for idx, chunk in enumerate(chunks, start=1):
                 logger.info("Transcribing chunk %s (%d/%d)", chunk, idx, len(chunks))
                 chunk_text = _transcribe_file(client, model, chunk, session.language)
+                if not chunk_text.strip():
+                    logger.warning("No text returned for chunk %d/%d of video %d", idx, len(chunks), index)
                 parts.append(chunk_text)
             text = "\n\n".join(parts)
+            if not text.strip():
+                raise RuntimeError(
+                    f"{model} returned an empty transcription for video {index}. Nothing was saved."
+                )
         finally:
             # Clean up temporary chunk files and directories.
             for chunk in chunks:
@@ -191,3 +241,5 @@ def main(args: List[str] | None = None) -> None:  # pragma: no cover - thin wrap
     transcribe_videos(Path(parsed.config))
 
 
+if __name__ == "__main__":
+    main()

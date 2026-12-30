@@ -18,6 +18,7 @@ Everything is file-based and explicit: you describe a session in a `session.yaml
   - `synthesizer.py` – builds the combined main document from per-video transcripts.
   - `prompts.py` – applies per-video and main-document prompts defined in `prompts.yaml`.
   - `manifest.py` – manages `manifest.json` tracking all generated artifacts.
+  - `files.py` – shared helper that writes outputs under a temporary name until they are complete.
   - `audio_joiner.py` – standalone module to convert WAV/M4A to MP3 and join session audio with silence gaps and ID3 metadata.
 - `tests/` – pytest tests
   - `test_config.py` – unit tests for `Config.from_env`.
@@ -29,7 +30,7 @@ Everything is file-based and explicit: you describe a session in a `session.yaml
   - `openai_audio_transcription_demo.py` – manual script to test audio transcription.
   - `openai_list_models.py` – manual script to list available OpenAI models.
 - `pyproject.toml` – project metadata and tool config.
-- `requirements.txt` – pinned dependencies (mirrors `pyproject.toml`).
+- `requirements.txt` – minimum runtime dependency versions (same as `pyproject.toml`).
 - `env.example` – example env vars (copy to `.env`).
 
 ---
@@ -104,7 +105,7 @@ See `session.example.yaml` for a complete, up‑to‑date example including:
 - Optional `download_only: true` per video to keep a video as download-only (no MP3 extraction, no transcription, no per-video prompts).
 - Optional `postprocess_prompts` per video (a list) to choose one or more per‑video prompts from the prompts file.
 - Optional `main_postprocess_prompts` (a list) to choose one or more main‑document prompts from the prompts file.
-- Optional `include_resources` (key → path, relative to session directory) to attach extra material (e.g. slides, notes) to prompts.
+- Optional `include_resources` (key → path or list of paths, relative to session directory) to attach extra material (e.g. slides, notes) to prompts. A prompt that requests `pdf` receives every PDF listed under that key.
   - When `include_resources` is configured, each referenced file must exist and be readable in the session folder before execution starts; otherwise the run fails fast with an error.
 
 The `SessionConfig` model in `sessions.py` validates this structure and exposes helper properties such as:
@@ -181,15 +182,11 @@ Run the prompt application step:
 python -m learning_session_transcriber.prompts --config sessions/YYYYMMDD_HHmmss_session-topic/session.yaml
 ```
 
-For each video where `postprocess_prompts` contains one or more prompt names, this will:
+For each prompt name in a video's `postprocess_prompts`, this writes `<content_name>_index_<n>_<prompt_name>.md` in `outputs/<content_name>/`.
 
-- For each prompt name, append a `## Postprocess: <prompt_name>` section to `<content_name>_index_<n>_transcript.md`.
-- Write sibling files `<content_name>_index_<n>_<prompt_name>.md` in `outputs/<content_name>/`.
+For each prompt name in `main_postprocess_prompts`, it writes `<content_name>_main_<prompt_name>.md` in the same folder. The main document must already exist.
 
-If `main_postprocess_prompts` is set and the main document already exists, it will:
-
-- For each prompt name, append a `## Postprocess: <prompt_name>` section to `<content_name>_main.md`.
-- Write sibling files `<content_name>_main_<prompt_name>.md` in `outputs/<content_name>/`.
+Transcripts and the main document are not modified.
 
 ---
 
@@ -211,9 +208,12 @@ This will, in order:
 
 - Download or copy videos according to your `session.yaml`.
 - Transcribe audio into per-video transcripts (skipping download-only videos).
-- Optionally extract PDFs if configured.
 - Synthesize a main document from transcribed videos.
 - Apply any configured per-video and main-document prompts (download-only videos are ignored for per-video prompts).
+
+Unknown step names, unknown prompt names, and a missing `prompts_file` stop the run before anything is downloaded or sent to OpenAI. If a prompt answer is empty or cut off (for example by `max_tokens`), the run fails without saving it, so the next run retries that prompt. An empty transcription, or a main document that cannot be built, also stops the run.
+
+PDF text extraction is not part of the default run; request it with `--steps pdf`.
 
 Steps can be selectively enabled/disabled via command-line arguments; see the module docstring in `run_session.py` for details.
 
